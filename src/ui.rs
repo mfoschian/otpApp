@@ -429,8 +429,20 @@ impl eframe::App for OtpApp {
 
 					self.header(ui,"Services");
 
-					// Tabella o lista visiva
-					egui::ScrollArea::vertical().show(ui, |ui| {
+					let available = ui.available_rect_before_wrap();
+					let buttons_height = 40.0;
+					let buttons_top = available.bottom() - buttons_height;
+					let content_rect = egui::Rect::from_min_max(
+						available.min,
+						egui::pos2(available.right(), buttons_top - 8.0),
+					);
+					let buttons_rect = egui::Rect::from_min_max(
+						egui::pos2(available.left(), buttons_top),
+						available.max,
+					);
+
+					ui.allocate_ui_at_rect(content_rect, |ui| {
+						egui::ScrollArea::vertical().show(ui, |ui| {
 						if let Some(error) = self.error.as_ref() {
 							OtpApp::error_box(ui, &error);
 						}
@@ -532,49 +544,52 @@ impl eframe::App for OtpApp {
 									});
 								});
 						}
-						
-												
-						if ui.button("Import").clicked() {
-							self.clear_passwords();
-							self.file_path = PathBuf::default();
-							self.import_source = ImportSource::Aegis;
-							self.status = AppStatus::ImportVaultOptions;
-							ctx.request_repaint();
-						};
+					});
+					});
 
-						self.ensure_qr_icon(ctx);
-						let qr_response = if let Some(qr_icon) = &self.qr_icon {
-							ui.add(
-								egui::ImageButton::new(
-									egui::Image::new(egui::load::SizedTexture::from_handle(qr_icon))
-										.fit_to_exact_size(egui::vec2(24.0, 24.0)),
+					ui.allocate_ui_at_rect(buttons_rect, |ui| {
+						ui.horizontal(|ui| {
+							self.ensure_qr_icon(ctx);
+							let qr_response = if let Some(qr_icon) = &self.qr_icon {
+								ui.add(
+									egui::ImageButton::new(
+										egui::Image::new(egui::load::SizedTexture::from_handle(qr_icon))
+											.fit_to_exact_size(egui::vec2(24.0, 24.0)),
+									)
 								)
-							)
-						} else {
-							ui.button("QR")
-						};
-						qr_response.clone().on_hover_text("Importa QR dalla clipboard");
-						if qr_response.clicked()
-						{
-							self.import_source = ImportSource::QrCode;
-							self.clear_passwords();
-							match self.paste_qr_image() {
-								Ok(()) => {
-									self.error = None;
-									self.status = AppStatus::ImportVault;
+							} else {
+								ui.button("QR")
+							};
+							qr_response.clone().on_hover_text("Importa da QR nella clipboard");
+							if qr_response.clicked() {
+								self.import_source = ImportSource::QrCode;
+								self.clear_passwords();
+								match self.paste_qr_image() {
+									Ok(()) => {
+										self.error = None;
+										self.status = AppStatus::ImportVault;
+									}
+									Err(error) => {
+										self.error = Some(error);
+									}
 								}
-								Err(error) => {
-									self.error = Some(error);
-								}
-							}
-							ctx.request_repaint();
-						};
+								ctx.request_repaint();
+							};
 
-						if ui.button("Password").clicked() {
-							self.clear_passwords();
-							self.status = AppStatus::ChangeVaultPassword;
-							ctx.request_repaint();
-						};
+							if ui.button("Import").on_hover_text("Importa da file").clicked() {
+								self.clear_passwords();
+								self.file_path = PathBuf::default();
+								self.import_source = ImportSource::Aegis;
+								self.status = AppStatus::ImportVaultOptions;
+								ctx.request_repaint();
+							};
+
+							if ui.button("Password").on_hover_text("Cambia password del vault").clicked() {
+								self.clear_passwords();
+								self.status = AppStatus::ChangeVaultPassword;
+								ctx.request_repaint();
+							};
+						});
 					});
 
 					// Richiede un redraw continuo per mantenere l'animazione fluida del timer

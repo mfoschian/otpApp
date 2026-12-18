@@ -1,77 +1,82 @@
 # OTP Manager
 
-OTP Manager è un'applicazione desktop per Windows scritta in Rust che importa token OTP da backup Aegis e da immagini QR, quindi li mostra in un'interfaccia grafica con aggiornamento automatico.
+OTP Manager is a Windows desktop application written in Rust that imports OTP tokens from Aegis backups and QR images, then displays them in a graphical interface with automatic updates.
 
-Il programma è pensato per l'uso locale su una singola installazione Windows.
+The application is intended for local use on a single Windows installation.
 
-## Funzionalità
+## Features
 
-- interfaccia grafica desktop basata su `egui`/`eframe`
-- importazione di un backup JSON cifrato Aegis tramite una finestra di selezione file
-- importazione di un codice OTP da un'immagine QR contenente una URI `otpauth://`
-- decifratura della master key Aegis mediante `scrypt`
-- decifratura del database Aegis mediante `AES-256-GCM`
-- supporto alle entry:
+- desktop graphical interface based on `egui`/`eframe`
+- import of an encrypted Aegis JSON backup through a file-selection dialog
+- import of an OTP code from a QR image containing an `otpauth://` URI
+- direct import from the system clipboard using the QR icon button on the `Services` screen
+- `Import` and `Password` buttons in the lower part of the `Services` screen
+- deletion of the temporary file used for a QR read from the clipboard, whether import succeeds or fails
+- Aegis master key decryption using `scrypt`
+- Aegis database decryption using `AES-256-GCM`
+- support for entries:
   - TOTP
   - HOTP
-  - SHA1, SHA256 e SHA512
-- visualizzazione di nome, issuer e codice OTP
-- aggiornamento dei codici TOTP ogni secondo
-- indicatore circolare con il tempo residuo prima dell'avvicendamento del codice
-- cambio colore dell'indicatore in base al tempo residuo
-- salvataggio locale del vault cifrato
-- memorizzazione della password dell'applicazione nel gestore credenziali Windows
+  - SHA1, SHA256, and SHA512
+- display of name, issuer, and OTP code
+- TOTP code updates every second
+- circular indicator showing the remaining time before code rollover
+- indicator color changes based on remaining time
+- local encrypted vault storage
+- application password storage in the Windows credential manager
 
-## Come funziona
+## How it works
 
-1. All'avvio l'applicazione recupera la password dal gestore credenziali Windows.
-2. Se la password non è ancora disponibile, richiede all'utente di configurarla.
-3. Cerca il vault locale in `~/.otp-vault`.
-4. Decifra i segreti del vault e genera i codici OTP.
-5. Dal pannello `Services` è possibile importare un backup Aegis o un'immagine QR OTP.
+1. At startup, the application retrieves the password from the Windows credential manager.
+2. If the password is not yet available, it asks the user to configure it.
+3. It looks for the local vault at `~/.otp-vault`.
+4. It decrypts the vault secrets and generates OTP codes.
+5. From the `Services` panel, you can import an Aegis backup, select a QR OTP image, or read a QR directly from the clipboard using the QR icon button.
 
-## Vault locale
+## Local vault
 
-Il vault locale viene salvato nella cartella home dell'utente:
+The local vault is stored in the user's home directory:
 
 ```text
 <home>\.otp-vault
 ```
 
-Il file contiene le entry del vault con i segreti cifrati individualmente. La cifratura dei segreti usa `Argon2` per derivare la chiave e `AES-256-GCM` per proteggere il token. La password usata dall'applicazione viene salvata nel Windows Credential Manager tramite `keyring`.
+The file contains vault entries with individually encrypted secrets. Secret encryption uses `Argon2` to derive the key and `AES-256-GCM` to protect the token. The application password is saved in the Windows Credential Manager through `keyring`.
 
-ATTENZIONE: attualmente una volta inserita la password non può essere modificata all'interno dell'applicazione, ma farlo dall'esterno con i gestori opportuni ha come conseguenza la perdita del vault. Per il momento non è quindi possibile cambiare la password senza dover cancellare manualmente il file con il vault e re-importare tutti i segreti.
+The `Password` button on the `Services` screen allows changing the application password.
 
-## Importazione
+## Import
 
-- Una volta avviata l'applicazione, il tasto "Import" permette di scegliere tra un backup Aegis e un'immagine QR OTP.
-- Per Aegis, selezionare il file JSON e inserire la password del backup.
-- Per un QR, selezionare un'immagine PNG, JPEG o BMP contenente una URI OTP standard (`otpauth://totp/...` oppure `otpauth://hotp/...`).
-- I QR proprietari di trasferimento account Microsoft Authenticator che non contengono una URI `otpauth://` non sono supportati.
-- Le informazioni importate vengono aggiunte ai servizi OTP attualmente caricati
-- Il vault dell'applicazione viene aggiornato
+- Once the application is running, the "Import" button lets you choose between an Aegis backup and a QR OTP image.
+- On the `Services` screen, the first button at the bottom uses the QR icon to import an image directly from the system clipboard.
+- Buttons are displayed horizontally at the bottom of the screen in the order `QR`, `Import`, `Password`.
+- For Aegis, select the JSON file and enter the backup password.
+- For a QR, select a PNG, JPEG, or BMP image containing a standard OTP URI (`otpauth://totp/...` or `otpauth://hotp/...`).
+- To import from the clipboard, copy a QR image and use the QR icon button. The image is saved temporarily and removed after import or on error.
+- Proprietary Microsoft Authenticator account-transfer QR codes that do not contain an `otpauth://` URI are not supported.
+- Imported information is added to the currently loaded OTP services.
+- The application vault is updated.
 
-
-## Requisiti
+## Requirements
 
 - Windows
-- Rust toolchain con Cargo
-- Una versione recente di Rust compatibile con le dipendenze del progetto
-- Un backup Aegis in formato JSON cifrato, oppure un'immagine QR OTP standard
+- Rust toolchain with Cargo
+- A recent Rust version compatible with the project dependencies
+- An encrypted Aegis JSON backup or a standard OTP QR image
 
+## Usage
 
-## Utilizzo
+1. Start OTP Manager.
+2. Enter the application password on first launch.
+3. On the `Services` screen, use the QR button to import directly from the clipboard, or use `Import` to choose `Aegis Backup` or `QR OTP Image`.
+4. For an Aegis import, enter the password and select the JSON file. For a QR file import, select the image.
+5. Consult the codes in the services list.
+6. Use `Password` to change the application password.
 
-1. Avviare OTP Manager.
-2. Inserire la password dell'applicazione al primo avvio.
-3. Aprire il pannello `Import` e scegliere `Backup Aegis` o `Immagine QR OTP`.
-4. Se si importa Aegis, inserire la password e selezionare il file JSON; per un QR, selezionare l'immagine.
-5. Consultare i codici nella lista dei servizi.
+## Security
 
-## Sicurezza
-
-- Le chiavi non vengono trasmesse di rete dal progetto.
-- Il vault locale contiene segreti OTP cifrati, ma la password dell'applicazione è salvata nel Windows Credential Manager.
-- Proteggere il sistema Windows con account utente, password/PIN e cifratura del disco.
-- Non condividere il backup Aegis originale né il file `.otp-vault`.
-- Il progetto è destinato a uso locale e personale; non costituisce un audit di sicurezza indipendente.
+- OTP keys are not transmitted over the network by this project.
+- The local vault contains encrypted OTP secrets, but the application password is stored in the Windows Credential Manager.
+- Protect the Windows system with a user account, password/PIN, and disk encryption.
+- Do not share the original Aegis backup or the `.otp-vault` file.
+- The project is intended for local and personal use and is not an independent security audit.

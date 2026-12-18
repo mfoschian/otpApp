@@ -92,6 +92,8 @@ pub struct OtpApp {
 	vault_info: RunInfo,
 	error: Option<String>,
 	paste_qr_error: Option<String>,
+	clipboard_qr_temp_path: Option<PathBuf>,
+	qr_icon: Option<egui::TextureHandle>,
 	otp_to_delete: Option<usize>,
 }
 
@@ -115,10 +117,30 @@ impl OtpApp {
 			otp_to_delete: None,
 			error: None,
 			paste_qr_error: None,
+			clipboard_qr_temp_path: None,
+			qr_icon: None,
 		}
 	}
 
+	fn ensure_qr_icon(&mut self, ctx: &egui::Context) {
+		if self.qr_icon.is_some() {
+			return;
+		}
+
+		let image = image::load_from_memory(include_bytes!("../data/QRIcon.jpg"))
+			.expect("QRIcon.jpg embedded in the application must be valid");
+		let size = [image.width() as usize, image.height() as usize];
+		let rgba = image.to_rgba8();
+		let pixels = rgba.as_raw().clone();
+		self.qr_icon = Some(ctx.load_texture(
+			"otpapp-qr-icon",
+			egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
+			egui::TextureOptions::default(),
+		));
+	}
+
 	fn paste_qr_image(&mut self) -> Result<(), String> {
+		self.cleanup_clipboard_qr_temp_file();
 		let mut clipboard = arboard::Clipboard::new()
 			.map_err(|error| format!("Impossibile aprire la clipboard: {}", error))?;
 		let clipboard_image = clipboard.get_image()
@@ -143,8 +165,15 @@ impl OtpApp {
 		rgba.save(&path)
 			.map_err(|error| format!("Impossibile salvare l'immagine della clipboard: {}", error))?;
 
-		self.file_path = path;
+		self.file_path = path.clone();
+		self.clipboard_qr_temp_path = Some(path);
 		Ok(())
+	}
+
+	fn cleanup_clipboard_qr_temp_file(&mut self) {
+		if let Some(path) = self.clipboard_qr_temp_path.take() {
+			let _ = std::fs::remove_file(path);
+		}
 	}
 
 	/// Disegna una progress bar circolare personalizzata
@@ -513,6 +542,34 @@ impl eframe::App for OtpApp {
 							ctx.request_repaint();
 						};
 
+						self.ensure_qr_icon(ctx);
+						let qr_response = if let Some(qr_icon) = &self.qr_icon {
+							ui.add(
+								egui::ImageButton::new(
+									egui::Image::new(egui::load::SizedTexture::from_handle(qr_icon))
+										.fit_to_exact_size(egui::vec2(24.0, 24.0)),
+								)
+							)
+						} else {
+							ui.button("QR")
+						};
+						qr_response.clone().on_hover_text("Importa QR dalla clipboard");
+						if qr_response.clicked()
+						{
+							self.import_source = ImportSource::QrCode;
+							self.clear_passwords();
+							match self.paste_qr_image() {
+								Ok(()) => {
+									self.error = None;
+									self.status = AppStatus::ImportVault;
+								}
+								Err(error) => {
+									self.error = Some(error);
+								}
+							}
+							ctx.request_repaint();
+						};
+
 						if ui.button("Password").clicked() {
 							self.clear_passwords();
 							self.status = AppStatus::ChangeVaultPassword;
@@ -545,6 +602,7 @@ impl eframe::App for OtpApp {
 							self.file_path = PathBuf::default();
 							self.clear_passwords();
 							self.paste_qr_error = None;
+							self.cleanup_clipboard_qr_temp_file();
 						}
 					});
 
@@ -575,6 +633,7 @@ impl eframe::App for OtpApp {
 						}
 
 						if ui.button("Annulla").clicked() {
+							self.cleanup_clipboard_qr_temp_file();
 							self.status = AppStatus::Running;
 							ctx.request_repaint();
 							return;
@@ -654,6 +713,7 @@ impl eframe::App for OtpApp {
 						}
 					}
 
+					self.cleanup_clipboard_qr_temp_file();
 					ctx.request_repaint();
 				},
 				AppStatus::ChangeVaultPassword => {

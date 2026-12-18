@@ -91,6 +91,7 @@ pub struct OtpApp {
 	password_confirm: String,
 	vault_info: RunInfo,
 	error: Option<String>,
+	paste_qr_error: Option<String>,
 	otp_to_delete: Option<usize>,
 }
 
@@ -113,7 +114,37 @@ impl OtpApp {
 			},
 			otp_to_delete: None,
 			error: None,
+			paste_qr_error: None,
 		}
+	}
+
+	fn paste_qr_image(&mut self) -> Result<(), String> {
+		let mut clipboard = arboard::Clipboard::new()
+			.map_err(|error| format!("Impossibile aprire la clipboard: {}", error))?;
+		let clipboard_image = clipboard.get_image()
+			.map_err(|error| format!("Nessuna immagine disponibile nella clipboard: {}", error))?;
+
+		let rgba = image::RgbaImage::from_raw(
+			clipboard_image.width as u32,
+			clipboard_image.height as u32,
+			clipboard_image.bytes.into_owned(),
+		)
+		.ok_or_else(|| "Dimensioni dell'immagine nella clipboard non valide.".to_string())?;
+
+		let timestamp = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.map_err(|error| error.to_string())?
+			.as_nanos();
+		let path = std::env::temp_dir().join(format!(
+			"otpapp-qr-{}-{}.png",
+			std::process::id(),
+			timestamp
+		));
+		rgba.save(&path)
+			.map_err(|error| format!("Impossibile salvare l'immagine della clipboard: {}", error))?;
+
+		self.file_path = path;
+		Ok(())
 	}
 
 	/// Disegna una progress bar circolare personalizzata
@@ -513,6 +544,7 @@ impl eframe::App for OtpApp {
 						if source_changed {
 							self.file_path = PathBuf::default();
 							self.clear_passwords();
+							self.paste_qr_error = None;
 						}
 					});
 
@@ -533,12 +565,25 @@ impl eframe::App for OtpApp {
 							}
 						}
 
+						if self.import_source == ImportSource::QrCode
+							&& ui.button("Paste QR").clicked()
+						{
+							match self.paste_qr_image() {
+								Ok(()) => self.paste_qr_error = None,
+								Err(error) => self.paste_qr_error = Some(error),
+							}
+						}
+
 						if ui.button("Annulla").clicked() {
 							self.status = AppStatus::Running;
 							ctx.request_repaint();
 							return;
 						}
 					});
+
+					if let Some(error) = &self.paste_qr_error {
+						ui.colored_label(egui::Color32::RED, error);
+					}
 
 					let mut file_choosed = false;
 

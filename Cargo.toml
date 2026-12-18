@@ -25,6 +25,7 @@ rand = "0.8"
 whoami = "1"
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png"] }
 url = "2"
+arboard = "3"
 
 
 [target.'cfg(windows)'.dependencies]

@@ -127,7 +127,7 @@ impl OtpApp {
 			return;
 		}
 
-		let image = image::load_from_memory(include_bytes!("../data/QRIcon.jpg"))
+		let image = image::load_from_memory(include_bytes!("../assets/QRIcon.jpg"))
 			.expect("QRIcon.jpg embedded in the application must be valid");
 		let size = [image.width() as usize, image.height() as usize];
 		let rgba = image.to_rgba8();

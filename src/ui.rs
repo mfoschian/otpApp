@@ -76,14 +76,24 @@ enum AppStatus {
 	Error,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportSource {
+	Aegis,
+	QrCode,
+}
+
 pub struct OtpApp {
 	status: AppStatus,
 	file_path: PathBuf,
+	import_source: ImportSource,
 	password: String,
 	new_password: String,
 	password_confirm: String,
 	vault_info: RunInfo,
 	error: Option<String>,
+	paste_qr_error: Option<String>,
+	clipboard_qr_temp_path: Option<PathBuf>,
+	qr_icon: Option<egui::TextureHandle>,
 	otp_to_delete: Option<usize>,
 }
 
@@ -94,6 +104,7 @@ impl OtpApp {
 		Self {
 			status: AppStatus::Starting,
 			file_path: PathBuf::default(),
+			import_source: ImportSource::Aegis,
 			password: String::default(),
 			new_password: String::default(),
 			password_confirm: String::default(),
@@ -105,6 +116,63 @@ impl OtpApp {
 			},
 			otp_to_delete: None,
 			error: None,
+			paste_qr_error: None,
+			clipboard_qr_temp_path: None,
+			qr_icon: None,
+		}
+	}
+
+	fn ensure_qr_icon(&mut self, ctx: &egui::Context) {
+		if self.qr_icon.is_some() {
+			return;
+		}
+
+		let image = image::load_from_memory(include_bytes!("../data/QRIcon.jpg"))
+			.expect("QRIcon.jpg embedded in the application must be valid");
+		let size = [image.width() as usize, image.height() as usize];
+		let rgba = image.to_rgba8();
+		let pixels = rgba.as_raw().clone();
+		self.qr_icon = Some(ctx.load_texture(
+			"otpapp-qr-icon",
+			egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
+			egui::TextureOptions::default(),
+		));
+	}
+
+	fn paste_qr_image(&mut self) -> Result<(), String> {
+		self.cleanup_clipboard_qr_temp_file();
+		let mut clipboard = arboard::Clipboard::new()
+			.map_err(|error| format!("Impossibile aprire la clipboard: {}", error))?;
+		let clipboard_image = clipboard.get_image()
+			.map_err(|error| format!("Nessuna immagine disponibile nella clipboard: {}", error))?;
+
+		let rgba = image::RgbaImage::from_raw(
+			clipboard_image.width as u32,
+			clipboard_image.height as u32,
+			clipboard_image.bytes.into_owned(),
+		)
+		.ok_or_else(|| "Dimensioni dell'immagine nella clipboard non valide.".to_string())?;
+
+		let timestamp = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.map_err(|error| error.to_string())?
+			.as_nanos();
+		let path = std::env::temp_dir().join(format!(
+			"otpapp-qr-{}-{}.png",
+			std::process::id(),
+			timestamp
+		));
+		rgba.save(&path)
+			.map_err(|error| format!("Impossibile salvare l'immagine della clipboard: {}", error))?;
+
+		self.file_path = path.clone();
+		self.clipboard_qr_temp_path = Some(path);
+		Ok(())
+	}
+
+	fn cleanup_clipboard_qr_temp_file(&mut self) {
+		if let Some(path) = self.clipboard_qr_temp_path.take() {
+			let _ = std::fs::remove_file(path);
 		}
 	}
 
@@ -361,8 +429,20 @@ impl eframe::App for OtpApp {
 
 					self.header(ui,"Services");
 
-					// Tabella o lista visiva
-					egui::ScrollArea::vertical().show(ui, |ui| {
+					let available = ui.available_rect_before_wrap();
+					let buttons_height = 40.0;
+					let buttons_top = available.bottom() - buttons_height;
+					let content_rect = egui::Rect::from_min_max(
+						available.min,
+						egui::pos2(available.right(), buttons_top - 8.0),
+					);
+					let buttons_rect = egui::Rect::from_min_max(
+						egui::pos2(available.left(), buttons_top),
+						available.max,
+					);
+
+					ui.allocate_ui_at_rect(content_rect, |ui| {
+						egui::ScrollArea::vertical().show(ui, |ui| {
 						if let Some(error) = self.error.as_ref() {
 							OtpApp::error_box(ui, &error);
 						}
@@ -464,20 +544,52 @@ impl eframe::App for OtpApp {
 									});
 								});
 						}
-						
-												
-						if ui.button("Import").clicked() {
-							self.clear_passwords();
-							self.file_path = PathBuf::default();
-							self.status = AppStatus::ImportVaultOptions;
-							ctx.request_repaint();
-						};
+					});
+					});
 
-						if ui.button("Password").clicked() {
-							self.clear_passwords();
-							self.status = AppStatus::ChangeVaultPassword;
-							ctx.request_repaint();
-						};
+					ui.allocate_ui_at_rect(buttons_rect, |ui| {
+						ui.horizontal(|ui| {
+							self.ensure_qr_icon(ctx);
+							let qr_response = if let Some(qr_icon) = &self.qr_icon {
+								ui.add(
+									egui::ImageButton::new(
+										egui::Image::new(egui::load::SizedTexture::from_handle(qr_icon))
+											.fit_to_exact_size(egui::vec2(24.0, 24.0)),
+									)
+								)
+							} else {
+								ui.button("QR")
+							};
+							qr_response.clone().on_hover_text("Importa da QR nella clipboard");
+							if qr_response.clicked() {
+								self.import_source = ImportSource::QrCode;
+								self.clear_passwords();
+								match self.paste_qr_image() {
+									Ok(()) => {
+										self.error = None;
+										self.status = AppStatus::ImportVault;
+									}
+									Err(error) => {
+										self.error = Some(error);
+									}
+								}
+								ctx.request_repaint();
+							};
+
+							if ui.button("Import").on_hover_text("Importa da file").clicked() {
+								self.clear_passwords();
+								self.file_path = PathBuf::default();
+								self.import_source = ImportSource::Aegis;
+								self.status = AppStatus::ImportVaultOptions;
+								ctx.request_repaint();
+							};
+
+							if ui.button("Password").on_hover_text("Cambia password del vault").clicked() {
+								self.clear_passwords();
+								self.status = AppStatus::ChangeVaultPassword;
+								ctx.request_repaint();
+							};
+						});
 					});
 
 					// Richiede un redraw continuo per mantenere l'animazione fluida del timer
@@ -489,29 +601,63 @@ impl eframe::App for OtpApp {
 				},
 				AppStatus::ImportVaultOptions => {
 					self.header(ui,"Import OTP");
-					
-					// TODO: Vault Type Combo
+
+					ui.horizontal(|ui| {
+						let mut source_changed = ui.radio_value(
+							&mut self.import_source,
+							ImportSource::Aegis,
+							"Backup Aegis",
+						).changed();
+						source_changed |= ui.radio_value(
+							&mut self.import_source,
+							ImportSource::QrCode,
+							"Immagine QR OTP",
+						).changed();
+						if source_changed {
+							self.file_path = PathBuf::default();
+							self.clear_passwords();
+							self.paste_qr_error = None;
+							self.cleanup_clipboard_qr_temp_file();
+						}
+					});
 
 					ui.horizontal(|ui| {
 							
 						if ui.button("Scegli file").clicked() {
-							let files = rfd::FileDialog::new()
-								// .add_filter("text", &["txt", "rs"])
-								// .add_filter("rust", &["rs", "toml"])
-								// .set_directory("/")
-								.pick_file();
+							let files = match self.import_source {
+								ImportSource::Aegis => rfd::FileDialog::new()
+									// .add_filter("Backup Aegis", &["json"])
+									.pick_file(),
+								ImportSource::QrCode => rfd::FileDialog::new()
+									//.add_filter("Immagini QR", &["png", "jpg", "jpeg", "bmp"])
+									.pick_file(),
+							};
 
 							if let Some(path) = files {
 								self.file_path = path;
 							}
 						}
 
+						if self.import_source == ImportSource::QrCode
+							&& ui.button("Paste QR").clicked()
+						{
+							match self.paste_qr_image() {
+								Ok(()) => self.paste_qr_error = None,
+								Err(error) => self.paste_qr_error = Some(error),
+							}
+						}
+
 						if ui.button("Annulla").clicked() {
+							self.cleanup_clipboard_qr_temp_file();
 							self.status = AppStatus::Running;
 							ctx.request_repaint();
 							return;
 						}
 					});
+
+					if let Some(error) = &self.paste_qr_error {
+						ui.colored_label(egui::Color32::RED, error);
+					}
 
 					let mut file_choosed = false;
 
@@ -525,7 +671,7 @@ impl eframe::App for OtpApp {
 						}
 					}
 
-					if file_choosed {	
+					if file_choosed && self.import_source == ImportSource::Aegis {
 						ui.add_sized(
 							[300.0, 38.0],
 							egui::TextEdit::singleline(&mut self.password)
@@ -533,42 +679,56 @@ impl eframe::App for OtpApp {
 								.hint_text("Enter import password"),
 						);
 						ui.add_space(12.0);
-	
-						if file_choosed {
-							if ui.button("Importa").clicked() {
-								self.status = AppStatus::ImportVault;
-								ctx.request_repaint();
-							}
+					}
+
+					if file_choosed {
+						if ui.button("Importa").clicked() {
+							self.status = AppStatus::ImportVault;
+							ctx.request_repaint();
 						}
 					}
 				},
 				AppStatus::ImportVault => {
 					ui.heading("Import in corso");
 					ui.add_space(10.0);
-					// ui.label(egui::RichText::new("Scegli il file da importare".to_string()).strong().size(16.0));
+					let kind = match self.import_source {
+						ImportSource::Aegis => VaultKind::Aegis,
+						ImportSource::QrCode => VaultKind::QrCode,
+					};
+					let imported = self.file_path.to_str()
+						.ok_or_else(|| "Percorso del file non valido.".to_string())
+						.and_then(|file_name| {
+							vaults::get_vault_content(kind, file_name, &self.password)
+								.map_err(|error| error.to_string())
+						});
 
-					if let Ok(file_name) = self.file_path.clone().into_string() {
-						if let Ok(vault) = vaults::get_vault_content(VaultKind::Aegis, &file_name, &self.password) {
-							vault.entries.iter().for_each(|entry| {
-								self.vault_info.vault.entries.push(entry.clone());
-							});
+					match imported {
+						Ok(imported_vault) => {
+							let mut updated_vault = VaultContent {
+								entries: self.vault_info.vault.entries.clone(),
+							};
+							updated_vault.entries.extend(imported_vault.entries);
 
-							// Save vault
-							self.error = Some("Errore nel salvataggio del vault".to_string());
-							self.status = AppStatus::Error;
-
-							if let Ok(_) = OtpApp::save_vault(&self.vault_info.vault) {
-								self.vault_info.calc_otps();
-								self.status = AppStatus::Running;
-								self.error = None;
+							match OtpApp::save_vault(&updated_vault) {
+								Ok(()) => {
+									self.vault_info.vault = updated_vault;
+									self.vault_info.calc_otps();
+									self.status = AppStatus::Running;
+									self.error = None;
+								}
+								Err(error) => {
+									self.error = Some(format!("Salvataggio del vault fallito: {}", error));
+									self.status = AppStatus::Error;
+								}
 							}
 						}
-					}
-					else {
-						self.error = Some("Vault non trovato".to_string());
-						self.status = AppStatus::Error;
+						Err(error) => {
+							self.error = Some(format!("Importazione fallita: {}", error));
+							self.status = AppStatus::Error;
+						}
 					}
 
+					self.cleanup_clipboard_qr_temp_file();
 					ctx.request_repaint();
 				},
 				AppStatus::ChangeVaultPassword => {
